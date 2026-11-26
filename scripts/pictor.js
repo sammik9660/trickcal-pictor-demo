@@ -2637,7 +2637,7 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
             .filter((record) => spritePoseId(record.name, resourceId));
           resolve([...new Map(matching.reverse().map((record) => [record.name, record])).values()]);
         };
-        request.onerror = () => reject(request.error || new Error("저장된 표정을 읽지 못했습니다."));
+        transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("저장된 표정을 읽지 못했습니다."));
       });
       const files = records.map((record) => new File([record.blob], record.name, { type: record.type || "image/png" }));
       expressionFiles.set(resourceId, files);
