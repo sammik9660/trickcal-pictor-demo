@@ -2094,6 +2094,11 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
       res.rectOrigin.y = origin ? origin.rectOrigin.y : 0;
       res.rectOrigin.width = origin ? origin.rectOrigin.width : (params.image.naturalWidth || params.image.width);
       res.rectOrigin.height = origin ? origin.rectOrigin.height : (params.image.naturalHeight || params.image.height);
+      if (!origin && params.normalizeSprite && res.rectOrigin.width === res.rectOrigin.height &&
+          res.rectOrigin.width === 800) {
+        res.rectOrigin.width = 512;
+        res.rectOrigin.height = 512;
+      }
       res.rectOrigin.rotate = origin ? origin.rectOrigin.rotate : 0;
       res.rectOrigin.flip.horizontal = origin ? origin.rectOrigin.flip.horizontal : false;
       res.rectOrigin.flip.vertical = origin ? origin.rectOrigin.flip.vertical : false;
@@ -2534,27 +2539,35 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
     if (sid === current) refreshCastDock();
     if (sid >= 0) refreshThumbnail(sid, photozone);
   };
+  const parseSpriteFileName = (name) => {
+    const stem = name.replace(/\.png$/i, "");
+    const match = stem.match(/^([^-_]+)-(.+?)(?:-\d+x\d+)?$/)
+      || stem.match(/^([^_]+)_(.+)$/);
+    return match ? { resourceId: match[1], poseId: match[2] } : null;
+  };
   const spriteResourceId = (item) => {
     if (item?.type !== "image") return null;
     const metadataId = item.assets?.data?.spriteResourceId;
-    if (typeof metadataId === "string" && metadataId) return metadataId;
     const fileName = item.assets?.data?.fileName || item.name || "";
-    const match = fileName.match(/^(.+?)-.+-\d+x\d+\.png$/i);
-    return match?.[1] || null;
+    const parsed = parseSpriteFileName(fileName);
+    if (typeof metadataId === "string" && metadataId &&
+        metadataId !== fileName.replace(/\.png$/i, "")) return metadataId;
+    return parsed?.resourceId || metadataId || null;
   };
   const spritePoseId = (fileName, resourceId) => {
-    if (!resourceId || !fileName.startsWith(`${resourceId}-`)) return null;
-    return fileName.slice(resourceId.length + 1).replace(/-\d+x\d+(?=\.png$)/i, "").replace(/\.png$/i, "");
+    const parsed = parseSpriteFileName(fileName);
+    return parsed && parsed.resourceId === resourceId ? parsed.poseId : null;
   };
   const addImageFromData = (file, imageData, asSprite = false) => {
     const image = new Image();
     image.onerror = () => new LyraNotification({ icon: "warning", text: `${file.name} 이미지를 읽지 못했습니다.` }).show();
     image.onload = () => {
-      const item = addObject(current, "image", { name: file.name, image });
+      const normalizeSprite = asSprite || (/\.png$/i.test(file.name) && parseSpriteFileName(file.name));
+      const item = addObject(current, "image", { name: file.name, image, normalizeSprite });
       if (!item) return;
       if (asSprite) {
-        const parsed = file.name.match(/^(.+?)-(.+)-\d+x\d+\.png$/i);
-        const resourceId = parsed?.[1] || file.name.replace(/\.[^.]+$/, "");
+        const parsed = parseSpriteFileName(file.name);
+        const resourceId = parsed?.resourceId || file.name.replace(/\.[^.]+$/, "");
         const poseId = parsed ? spritePoseId(file.name, resourceId) : null;
         item.assets.data.spriteResourceId = resourceId;
         item.assets.data.spriteCharacterId = resourceId;
@@ -2624,8 +2637,8 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
     };
   };
   const saveSpriteExpressionFiles = async (resourceId, files) => {
-    const valid = files.filter((file) => file.name.startsWith(`${resourceId}-`) && /\.png$/i.test(file.name));
-    if (!valid.length) throw new Error(`${resourceId}-표정이름-크기.png 형식의 PNG를 찾지 못했습니다. 현재 캐릭터 ID: ${resourceId}`);
+    const valid = files.filter((file) => /\.png$/i.test(file.name) && spritePoseId(file.name, resourceId));
+    if (!valid.length) throw new Error(`${resourceId}와 일치하는 표정 PNG를 찾지 못했습니다. 현재 캐릭터 ID: ${resourceId}`);
     const database = await openExpressionDatabase();
     await new Promise((resolve, reject) => {
       const transaction = database.transaction("expressions", "readwrite");
@@ -2648,15 +2661,7 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
   };
   const resourceIdForExpressionFile = (file) => {
     if (!/\.png$/i.test(file.name)) return null;
-    const dimensionsMatch = file.name.match(/-\d+x\d+\.png$/i);
-    if (!dimensionsMatch) return null;
-    const folders = (file.webkitRelativePath || "").split("/").slice(0, -1).reverse();
-    for (const folder of folders) {
-      const candidate = folder.replace(/-all-png$/i, "");
-      if (candidate && file.name.startsWith(`${candidate}-`)) return candidate;
-    };
-    const match = file.name.match(/^(.+?)-.+-\d+x\d+\.png$/i);
-    return match?.[1] || null;
+    return parseSpriteFileName(file.name)?.resourceId || null;
   };
   const saveSpriteExpressionLibrary = async (files) => {
     const grouped = new Map();
@@ -2667,7 +2672,7 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
       grouped.get(resourceId).push(file);
     };
     const count = Array.from(grouped.values()).reduce((sum, group) => sum + group.length, 0);
-    if (!count) throw new Error("사도 폴더에서 이름이 '캐릭터ID-표정-가로x세로.png' 형식인 PNG를 찾지 못했습니다.");
+    if (!count) throw new Error("사도 폴더에서 캐릭터ID와 표정이 하이픈 또는 밑줄로 구분된 PNG를 찾지 못했습니다.");
     const database = await openExpressionDatabase();
     await new Promise((resolve, reject) => {
       const transaction = database.transaction("expressions", "readwrite");
@@ -2698,7 +2703,7 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
     releaseExpressionUrls(resourceId);
     expressionList.innerHTML = "";
     expressionConfig.hidden = true;
-    const valid = files.filter((file) => file.name.startsWith(`${resourceId}-`) && /\.png$/i.test(file.name))
+    const valid = files.filter((file) => /\.png$/i.test(file.name) && spritePoseId(file.name, resourceId))
       .sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
     expressionHelp.innerText = valid.length
       ? `${resourceId}: 저장된 표정 ${valid.length}개. 스프라이트를 선택한 뒤 위에 커서를 두고 휠을 돌려도 변경할 수 있습니다.`
