@@ -2543,13 +2543,20 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
     const stem = name.replace(/\.png$/i, "");
     const match = stem.match(/^([^-_]+)-(.+?)(?:-\d+x\d+)?$/)
       || stem.match(/^([^_]+)_(.+)$/);
-    return match ? { resourceId: match[1], poseId: match[2] } : null;
+    if (!match) return null;
+    const skin = match[2].match(/^(Skin\d+)[_-](.+)$/i);
+    if (!skin) return { resourceId: match[1], poseId: match[2] };
+    return {
+      resourceId: `${match[1]}_${skin[1].replace(/^skin/i, "Skin")}`,
+      poseId: skin[2]
+    };
   };
   const spriteResourceId = (item) => {
     if (item?.type !== "image") return null;
     const metadataId = item.assets?.data?.spriteResourceId;
     const fileName = item.assets?.data?.fileName || item.name || "";
     const parsed = parseSpriteFileName(fileName);
+    if (parsed && /_Skin\d+$/.test(parsed.resourceId)) return parsed.resourceId;
     if (typeof metadataId === "string" && metadataId &&
         metadataId !== fileName.replace(/\.png$/i, "")) return metadataId;
     return parsed?.resourceId || metadataId || null;
@@ -2621,8 +2628,15 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
       const database = await openExpressionDatabase();
       const records = await new Promise((resolve, reject) => {
         const transaction = database.transaction("expressions", "readonly");
-        const request = transaction.objectStore("expressions").index("resourceId").getAll(IDBKeyRange.only(resourceId));
-        request.onsuccess = () => resolve(request.result || []);
+        const index = transaction.objectStore("expressions").index("resourceId");
+        const skinBase = resourceId.match(/^(.+)_Skin\d+$/)?.[1];
+        const requests = [index.getAll(IDBKeyRange.only(resourceId))];
+        if (skinBase) requests.push(index.getAll(IDBKeyRange.only(skinBase)));
+        transaction.oncomplete = () => {
+          const matching = requests.flatMap((request) => request.result || [])
+            .filter((record) => spritePoseId(record.name, resourceId));
+          resolve([...new Map(matching.reverse().map((record) => [record.name, record])).values()]);
+        };
         request.onerror = () => reject(request.error || new Error("저장된 표정을 읽지 못했습니다."));
       });
       const files = records.map((record) => new File([record.blob], record.name, { type: record.type || "image/png" }));
@@ -2898,7 +2912,7 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
       const currentName = item.assets.data?.fileName || item.name;
       let index = files.findIndex((file) => spritePoseId(file.name, resourceId) === currentPose);
       if (index < 0) index = files.findIndex((file) => file.name === currentName);
-      if (index < 0) index = 0;
+      if (index < 0) index = direction > 0 ? -1 : 0;
       const nextIndex = (index + direction + files.length) % files.length;
       const file = files[nextIndex];
       await applySpriteExpression({ targetSlide, item, resourceId }, file, spritePoseId(file.name, resourceId));
