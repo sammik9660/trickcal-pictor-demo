@@ -2094,11 +2094,6 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
       res.rectOrigin.y = origin ? origin.rectOrigin.y : 0;
       res.rectOrigin.width = origin ? origin.rectOrigin.width : (params.image.naturalWidth || params.image.width);
       res.rectOrigin.height = origin ? origin.rectOrigin.height : (params.image.naturalHeight || params.image.height);
-      if (!origin && params.normalizeSprite && res.rectOrigin.width === res.rectOrigin.height &&
-          res.rectOrigin.width === 800) {
-        res.rectOrigin.width = 512;
-        res.rectOrigin.height = 512;
-      }
       res.rectOrigin.rotate = origin ? origin.rectOrigin.rotate : 0;
       res.rectOrigin.flip.horizontal = origin ? origin.rectOrigin.flip.horizontal : false;
       res.rectOrigin.flip.vertical = origin ? origin.rectOrigin.flip.vertical : false;
@@ -2569,8 +2564,7 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
     const image = new Image();
     image.onerror = () => new LyraNotification({ icon: "warning", text: `${file.name} 이미지를 읽지 못했습니다.` }).show();
     image.onload = () => {
-      const normalizeSprite = asSprite || (/\.png$/i.test(file.name) && parseSpriteFileName(file.name));
-      const item = addObject(current, "image", { name: file.name, image, normalizeSprite });
+      const item = addObject(current, "image", { name: file.name, image });
       if (!item) return;
       if (asSprite) {
         const parsed = parseSpriteFileName(file.name);
@@ -4307,10 +4301,13 @@ import { crc32Blob, zipCentralDirectoryHeader, zipEndRecord, zipLocalFileHeader 
     const item = targetSlide.assets.objects.find((x) => x.uid === objManager.selected);
     const aspect = originalImageAspect(item);
     if (!aspect || !item.flags.sizeAdjustable) return;
+    const image = item.assets.body;
+    const useStandardSize = spriteResourceId(item) &&
+      image.naturalWidth === 800 && image.naturalHeight === 800;
     captureRectChange(targetSlide, item, () => {
       const centerX = item.rect.x + item.rect.width / 2;
       const centerY = item.rect.y + item.rect.height / 2;
-      const width = Math.max(item.rect.width, SIZEMIN, SIZEMIN * aspect);
+      const width = useStandardSize ? 512 : Math.max(item.rect.width, SIZEMIN, SIZEMIN * aspect);
       const height = width / aspect;
       applyImageGeometry(item, centerX - width / 2, centerY - height / 2, width, height);
     });
